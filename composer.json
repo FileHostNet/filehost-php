@@ -1,0 +1,38 @@
+{
+  "name": "filehost/client",
+  "description": "Official PHP client for the FileHost.net video and file hosting API",
+  "type": "library",
+  "keywords": [
+    "filehost",
+    "video hosting",
+    "file hosting",
+    "upload",
+    "api",
+    "client",
+    "hls"
+  ],
+  "homepage": "https://filehost.net/api-docs",
+  "license": "MIT",
+  "authors": [
+    {
+      "name": "FileHost.net",
+      "email": "support@filehost.net"
+    }
+  ],
+  "support": {
+    "email": "support@filehost.net",
+    "docs": "https://filehost.net/api-docs",
+    "issues": "https://github.com/FileHostNet/filehost-php/issues",
+    "source": "https://github.com/FileHostNet/filehost-php"
+  },
+  "require": {
+    "php": ">=7.4",
+    "ext-curl": "*",
+    "ext-json": "*"
+  },
+  "autoload": {
+    "classmap": [
+      "FileHost.php"
+    ]
+  }
+}
