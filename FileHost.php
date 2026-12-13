@@ -38,9 +38,12 @@ class FileHostException extends \RuntimeException
 
 class Client
 {
-    const VERSION = '1.0.0';
+    const VERSION = '1.0.1';
     /** Files above this size go through the resumable (chunked) upload. */
     const CHUNKED_THRESHOLD = 67108864;
+    /** Parts of a resumable upload sent at once: at least, and at most on a fast line. */
+    const CHUNK_PARALLEL = 3;
+    const CHUNK_PARALLEL_MAX = 8;
 
     /** @var string */
     private $apiKey;
@@ -221,8 +224,9 @@ class Client
             'title' => $options['title'] ?? null, 'folder_id' => $options['folder_id'] ?? null,
         ])), ['Content-Type: application/x-www-form-urlencoded'], false);
         $chunk = (int) $state['chunk_bytes'];
-        // Parts may go straight to the upload host (chunk_url), authorized by chunk_token.
-        $partBase = (string) ($state['chunk_url'] ?? '') ?: $this->url('/api/uploads/chunked/' . $state['upload_id'] . '/');
+        // Parts may go straight to the upload host (chunk_url), authorized by chunk_token; all to one
+        // URL, the index in X-Chunk-Index.
+        $partUrl = ((string) ($state['chunk_url'] ?? '') ?: $this->url('/api/uploads/chunked/' . $state['upload_id'] . '/')) . 'chunk';
         $partHeaders = ['Content-Type: application/octet-stream'];
 
         if (!empty($state['chunk_token'])) {
@@ -245,16 +249,7 @@ class Client
         $fh = fopen($path, 'rb');
 
         try {
-            foreach ($missing as $i) {
-                fseek($fh, $i * $chunk);
-                $part = (string) fread($fh, $chunk);
-                $this->send($partBase . (int) $i, 'POST', $part, $partHeaders, false);
-                $sent += strlen($part);
-
-                if ($progress) {
-                    $progress($sent, $size);
-                }
-            }
+            $this->sendParts($fh, array_map('intval', $missing), $chunk, $partUrl, $partHeaders, $sent, $size, $progress);
         } finally {
             fclose($fh);
         }
@@ -262,6 +257,106 @@ class Client
         $done = $this->send($this->url('/api/uploads/chunked/' . $state['upload_id'] . '/complete'), 'POST', '', [], false);
 
         return ['file_code' => $done['code'] ?? null] + $done;
+    }
+
+    /**
+     * Sends the parts of a resumable upload in parallel (curl_multi): CHUNK_PARALLEL at once, more on
+     * a fast line (about 3 s of sending queued, at most CHUNK_PARALLEL_MAX). A part is tried again
+     * like send() does (network error, 429, 503); any other error stops the upload.
+     *
+     * @param resource $fh
+     * @param int[] $queue
+     */
+    private function sendParts($fh, array $queue, int $chunk, string $url, array $headers, int &$sent, int $size, ?callable $progress): void
+    {
+        $multi = curl_multi_init();
+        $running = [];
+        $waiting = [];
+        $before = $sent;
+        $started = microtime(true);
+        $open = function (int $index, int $attempt) use ($fh, $chunk, $url, $headers, $multi, &$running): void {
+            fseek($fh, $index * $chunk);
+            $part = (string) fread($fh, $chunk);
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $part,
+                CURLOPT_TIMEOUT => $this->timeout,
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_USERAGENT => 'filehost-php/' . self::VERSION,
+                CURLOPT_HTTPHEADER => array_merge(['X-API-Key: ' . $this->apiKey, 'Accept: application/json', 'Expect:', 'X-Chunk-Index: ' . $index], $headers),
+            ]);
+            curl_multi_add_handle($multi, $ch);
+            $running[(int) $ch] = ['ch' => $ch, 'index' => $index, 'attempt' => $attempt, 'bytes' => strlen($part)];
+        };
+
+        try {
+            while ($queue || $running || $waiting) {
+                $rate = ($sent - $before) / max(0.5, microtime(true) - $started);
+                $target = max(self::CHUNK_PARALLEL, min(self::CHUNK_PARALLEL_MAX, (int) ceil($rate * 3 / $chunk) + 2));
+                $now = microtime(true);
+
+                foreach ($waiting as $key => [$at, $index, $attempt]) {
+                    if ($at <= $now && count($running) < $target) {
+                        unset($waiting[$key]);
+                        $open($index, $attempt);
+                    }
+                }
+
+                while ($queue && count($running) + count($waiting) < $target) {
+                    $open(array_shift($queue), 0);
+                }
+
+                curl_multi_exec($multi, $active);
+
+                while ($info = curl_multi_info_read($multi)) {
+                    $ch = $info['handle'];
+                    $job = $running[(int) $ch];
+                    unset($running[(int) $ch]);
+                    $raw = curl_multi_getcontent($ch);
+                    $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    $error = curl_error($ch);
+                    curl_multi_remove_handle($multi, $ch);
+                    curl_close($ch);
+                    $data = json_decode((string) $raw, true);
+                    $data = is_array($data) ? $data : ['msg' => substr((string) $raw, 0, 200)];
+                    $network = $info['result'] !== CURLE_OK || $status === 0;
+
+                    if (($network || $status === 429 || $status === 503) && $job['attempt'] < $this->maxRetries) {
+                        $waiting[] = [microtime(true) + min(2 ** ($job['attempt'] + 1), 30), $job['index'], $job['attempt'] + 1];
+                        continue;
+                    }
+
+                    if ($network) {
+                        throw new FileHostException('Network error: ' . $error);
+                    }
+
+                    if ($status >= 400 || ($data['status'] ?? '') === 'fail') {
+                        throw new FileHostException((string) ($data['msg'] ?? $data['message'] ?? 'Request failed'), $status, $data);
+                    }
+
+                    $sent += $job['bytes'];
+
+                    if ($progress) {
+                        $progress($sent, $size);
+                    }
+                }
+
+                if ($running) {
+                    curl_multi_select($multi, 0.2);
+                } elseif ($waiting) {
+                    usleep(100000);
+                }
+            }
+        } finally {
+            foreach ($running as $job) {
+                curl_multi_remove_handle($multi, $job['ch']);
+                curl_close($job['ch']);
+            }
+
+            curl_multi_close($multi);
+        }
     }
 
     /** Copy your own file, or another user's public file when the owner allows copies. */
