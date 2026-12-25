@@ -38,7 +38,7 @@ class FileHostException extends \RuntimeException
 
 class Client
 {
-    const VERSION = '1.0.1';
+    const VERSION = '1.0.2';
     /** Files above this size go through the resumable (chunked) upload. */
     const CHUNKED_THRESHOLD = 67108864;
     /** Parts of a resumable upload sent at once: at least, and at most on a fast line. */
@@ -67,13 +67,18 @@ class Client
             throw new \InvalidArgumentException('An API key is required (Settings > API on filehost.net, or FILEHOST_API_KEY).');
         }
 
-        $this->baseUrl = rtrim((string) ($options['base_url'] ?? (getenv('FILEHOST_BASE_URL') ?: 'https://filehost.net')), '/');
+        $this->baseUrl = rtrim((string) ($options['base_url'] ?? (getenv('FILEHOST_BASE_URL') ?: 'https://api.filehost.net')), '/');
         $this->timeout = (int) ($options['timeout'] ?? 60);
         $this->maxRetries = (int) ($options['max_retries'] ?? 3);
     }
 
     public function url(string $path, array $params = []): string
     {
+        // On the API host (api.filehost.net) the paths have no /api prefix.
+        if (!preg_match('~^https?://~', $path) && preg_match('~^https?://api\.~i', $this->baseUrl)) {
+            $path = (string) preg_replace('~^/api(?=/)~', '', $path);
+        }
+
         $url = preg_match('~^https?://~', $path) ? $path : $this->baseUrl . $path;
         $params = self::clean($params);
 
@@ -167,11 +172,6 @@ class Client
     public function accountStats(array $params = [])
     {
         return $this->request('/api/account/stats', $params);
-    }
-
-    public function dmcaList(array $params = [])
-    {
-        return $this->request('/api/dmca/list', $params);
     }
 
     // -- upload --------------------------------------------------------------------------------

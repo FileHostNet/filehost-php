@@ -29,7 +29,7 @@ $token = $fh->uploadToken(null, 3600);
 
 Errors throw `FileHost\FileHostException` with the HTTP status as the code. Rate limits (429) and busy servers (503) are retried after the `Retry-After` time. Files above 64 MB are sent in resumable parts.
 
-Options: `new FileHost\Client($key, ['base_url' => 'https://filehost.net', 'timeout' => 60, 'max_retries' => 3])`. The key and address can also come from `FILEHOST_API_KEY` and `FILEHOST_BASE_URL`.
+Options: `new FileHost\Client($key, ['base_url' => 'https://api.filehost.net', 'timeout' => 60, 'max_retries' => 3])`. The key and address can also come from `FILEHOST_API_KEY` and `FILEHOST_BASE_URL`.
 
 Reference: https://filehost.net/api-docs · OpenAPI: https://filehost.net/openapi.json
 

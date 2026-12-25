@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 (2026-12-19)
+
+- The default address is the API host, `https://api.filehost.net` (was `https://filehost.net`). A `base_url` set to the site still works.
+
 ## 1.0.1 (2026-12-13)
 
 - Faster resumable uploads: parts go up in parallel (3, up to 8 on a fast connection) instead of one at a time, all to one address per upload (index in `X-Chunk-Index`).
