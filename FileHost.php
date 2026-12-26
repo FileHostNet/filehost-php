@@ -38,7 +38,7 @@ class FileHostException extends \RuntimeException
 
 class Client
 {
-    const VERSION = '1.0.2';
+    const VERSION = '1.0.3';
     /** Files above this size go through the resumable (chunked) upload. */
     const CHUNKED_THRESHOLD = 67108864;
     /** Parts of a resumable upload sent at once: at least, and at most on a fast line. */
@@ -182,10 +182,10 @@ class Client
         return (string) $this->request('/api/upload/server');
     }
 
-    /** A short-lived token for uploads from a browser (upload widget): {token, expires_at, max_bytes, upload_url, fld_id}. */
-    public function uploadToken(?string $folderId = null, ?int $ttl = null)
+    /** A short-lived token for uploads from a browser (upload widget): {token, expires_at, max_bytes, upload_url, fld_id}. It takes videos only, with $anyFile every kind of file. */
+    public function uploadToken(?string $folderId = null, ?int $ttl = null, bool $anyFile = false)
     {
-        return $this->request('/api/upload/token', ['fld_id' => $folderId, 'ttl' => $ttl]);
+        return $this->request('/api/upload/token', ['fld_id' => $folderId, 'ttl' => $ttl, 'files' => $anyFile ? 1 : null]);
     }
 
     /**
